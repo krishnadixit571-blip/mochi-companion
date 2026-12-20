@@ -11,30 +11,40 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
-      # 1. Download repository
+      # 1. Checkout repository
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 2. Extract Android project ZIP
+      # 2. Extract ZIP
       - name: Extract Mochi Companion
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
+
+          if [ ! -f mochi-android-companion.zip ]; then
+            echo "ERROR: ZIP file not found!"
+            ls -la
+            exit 1
+          fi
+
           unzip -o mochi-android-companion.zip -d extracted
 
-      # 3. Find Android project automatically
+      # 3. Locate Android project
       - name: Find Android Project
         id: project
         shell: bash
         run: |
-          PROJECT=$(find extracted -type f \( \
-            -name settings.gradle \
-            -o -name settings.gradle.kts \
-          \) -print -quit | xargs -r dirname)
+          PROJECT=$(find extracted -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit | xargs -r dirname)
 
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: Android Gradle project not found!"
+            echo "ERROR: Gradle project not found!"
             find extracted -maxdepth 5 -type f | head -100
             exit 1
           fi
@@ -45,43 +55,58 @@ jobs:
             exit 1
           fi
 
-          echo "Android project: $PROJECT"
+          echo "Project found: $PROJECT"
           echo "dir=$PROJECT" >> "$GITHUB_OUTPUT"
 
-      # 4. Setup Java
+      # 4. Java 17
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 5. Setup Android SDK
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      # 6. Install Android SDK components
-      - name: Install Android SDK packages
+      # 5. Configure SDK command line tools
+      - name: Configure Android SDK
+        shell: bash
         run: |
-          sdkmanager --licenses
-          sdkmanager --install \
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found!"
+            exit 1
+          fi
+
+          echo "Using: $SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      # 7. Setup Gradle
+      # 6. Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      # 8. Build APK
-      - name: Build Mochi Debug APK
+      # 7. Build APK
+      - name: Build Mochi APK
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
           gradle assembleDebug --no-daemon
 
+      # 8. Verify APK
+      - name: Verify APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: |
+          find app/build/outputs/apk -name "*.apk" -type f
+
       # 9. Upload APK
-      - name: Upload Mochi APK
+      - name: Upload MOCHI APK
         uses: actions/upload-artifact@v4
         with:
           name: MOCHI-Android-APK
